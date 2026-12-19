@@ -12,11 +12,15 @@ const modal = $('loginModal');
 const form = $('authForm');
 const purchaseModal = $('purchaseModal');
 
+const BANK_ID = 'MB';
+const ACCOUNT_NUMBER = '0333606983';
+
 let isSignup = false;
 let currentUser = null;
 let selectedPlan = '';
 let selectedPrice = 0;
 let selectedPaymentCode = '';
+let currentOrderId = null;
 let busy = false;
 
 function formatVnd(amount) {
@@ -35,6 +39,20 @@ function createPaymentCode() {
     .map(b => b.toString(16).padStart(2, '0'))
     .join('')
     .toUpperCase();
+}
+
+function createBankQr(price, code) {
+  const image = $('bankQr');
+
+  const params = new URLSearchParams({
+    amount: String(price),
+    addInfo: code
+  });
+
+  image.src =
+    `https://img.vietqr.io/image/${BANK_ID}-${ACCOUNT_NUMBER}-compact2.png?${params.toString()}`;
+
+  image.style.display = 'block';
 }
 
 function openModal() {
@@ -63,10 +81,9 @@ function updateModalQrInfo(price, paymentCode) {
     `Số tiền cần chuyển: ${formatVnd(price)}`
   );
 
-  setMessage(
-    $('transferMemo'),
-    paymentCode
-  );
+  setMessage($('transferMemo'), paymentCode);
+
+  createBankQr(price, paymentCode);
 }
 
 function setMode(signup) {
@@ -134,8 +151,8 @@ function createTransactionCard(transaction) {
 
   status.className = isPaid ? 'status paid' : 'status';
   status.textContent = isPaid
-    ? 'ĐÃ XÁC NHẬN'
-    : 'ĐANG CHỜ XÁC NHẬN';
+    ? 'ĐÃ THANH TOÁN'
+    : 'ĐANG CHỜ THANH TOÁN';
 
   card.append(details, status);
 
@@ -192,7 +209,6 @@ function updateAccount(user) {
     $('authTitle').textContent = 'Tài khoản của bạn';
     $('authNote').textContent = 'Bạn đã đăng nhập PHT Cluod PC.';
     $('userEmail').textContent = user.email || '';
-
     loadTransactions();
   } else {
     setMode(false);
@@ -200,7 +216,7 @@ function updateAccount(user) {
   }
 }
 
-// Mở và đóng cửa sổ đăng nhập
+// Đăng nhập modal
 $('openLogin').addEventListener('click', openModal);
 $('heroLogin').addEventListener('click', openModal);
 $('closeLogin').addEventListener('click', closeModal);
@@ -209,7 +225,6 @@ modal.addEventListener('click', event => {
   if (event.target === modal) closeModal();
 });
 
-// Chuyển đổi đăng nhập / đăng ký
 $('switchMode').addEventListener('click', () => {
   setMode(!isSignup);
 });
@@ -250,14 +265,12 @@ form.addEventListener('submit', async event => {
 
       if (error) throw error;
 
-      if (data.session) {
-        setMessage($('authMessage'), 'Đăng ký thành công!');
-      } else {
-        setMessage(
-          $('authMessage'),
-          'Đăng ký thành công. Hãy kiểm tra email để xác nhận tài khoản.'
-        );
-      }
+      setMessage(
+        $('authMessage'),
+        data.session
+          ? 'Đăng ký thành công!'
+          : 'Đăng ký thành công. Hãy kiểm tra email để xác nhận.'
+      );
     } else {
       const { error } = await supabase.auth.signInWithPassword({
         email,
@@ -273,7 +286,7 @@ form.addEventListener('submit', async event => {
   } catch (error) {
     setMessage(
       $('authMessage'),
-      error.message || 'Có lỗi xảy ra. Vui lòng thử lại.'
+      error.message || 'Có lỗi xảy ra.'
     );
   } finally {
     busy = false;
@@ -294,9 +307,9 @@ $('logoutBtn').addEventListener('click', async () => {
   closeModal();
 });
 
-// Mở cửa sổ mua gói
+// Bấm thuê ngay: tạo đơn trước, sau đó hiện QR
 document.querySelectorAll('.buyBtn').forEach(button => {
-  button.addEventListener('click', () => {
+  button.addEventListener('click', async () => {
     if (!currentUser) {
       openModal();
       setMessage(
@@ -306,17 +319,52 @@ document.querySelectorAll('.buyBtn').forEach(button => {
       return;
     }
 
+    if (busy) return;
+
     selectedPlan = button.dataset.plan;
     selectedPrice = Number(button.dataset.price);
     selectedPaymentCode = createPaymentCode();
+    currentOrderId = null;
 
-    $('selectedPlan').textContent = selectedPlan;
-    $('selectedPrice').textContent = formatVnd(selectedPrice);
+    busy = true;
+    button.disabled = true;
 
-    updateModalQrInfo(selectedPrice, selectedPaymentCode);
-    setMessage($('purchaseMessage'), '');
+    try {
+      const { data, error } = await supabase
+        .from('transactions')
+        .insert({
+          user_id: currentUser.id,
+          plan: selectedPlan,
+          amount: selectedPrice,
+          status: 'pending',
+          payment_code: selectedPaymentCode
+        })
+        .select('id')
+        .single();
 
-    openPurchaseModal();
+      if (error) throw error;
+
+      currentOrderId = data.id;
+
+      $('selectedPlan').textContent = selectedPlan;
+      $('selectedPrice').textContent = formatVnd(selectedPrice);
+
+      updateModalQrInfo(selectedPrice, selectedPaymentCode);
+
+      setMessage(
+        $('purchaseMessage'),
+        'Đơn đã tạo. Hãy quét QR và chuyển đúng số tiền, nội dung.'
+      );
+
+      openPurchaseModal();
+      await loadTransactions();
+
+    } catch (error) {
+      alert('Không tạo được đơn hàng: ' + error.message);
+    } finally {
+      busy = false;
+      button.disabled = false;
+    }
   });
 });
 
@@ -328,60 +376,22 @@ purchaseModal.addEventListener('click', event => {
   }
 });
 
-// Tạo đơn thuê và lưu mã thanh toán
+// Chỉ thông báo chờ đối chiếu, không tự xác nhận đã thanh toán
 $('confirmPurchase').addEventListener('click', async () => {
-  if (busy) return;
-
-  if (!currentUser) {
-    closePurchaseModal();
-    openModal();
+  if (!currentOrderId) {
+    setMessage($('purchaseMessage'), 'Chưa có đơn hàng.');
     return;
   }
-
-  if (!selectedPlan || !selectedPrice || !selectedPaymentCode) {
-    setMessage($('purchaseMessage'), 'Vui lòng chọn gói thuê.');
-    return;
-  }
-
-  busy = true;
-  $('confirmPurchase').disabled = true;
 
   setMessage(
     $('purchaseMessage'),
-    'Đang tạo đơn hàng...'
+    'Đơn hàng đang chờ SePay xác nhận giao dịch. Vui lòng đợi hệ thống cập nhật.'
   );
 
-  try {
-    const { error } = await supabase
-      .from('transactions')
-      .insert({
-        user_id: currentUser.id,
-        plan: selectedPlan,
-        amount: selectedPrice,
-        status: 'pending',
-        payment_code: selectedPaymentCode
-      });
-
-    if (error) throw error;
-
-    setMessage(
-      $('purchaseMessage'),
-      `Đã tạo đơn hàng! Nội dung chuyển khoản: ${selectedPaymentCode}. Vui lòng chuyển đúng số tiền và nội dung này.`
-    );
-
-    await loadTransactions();
-  } catch (error) {
-    setMessage(
-      $('purchaseMessage'),
-      error.message || 'Không thể tạo đơn hàng.'
-    );
-  } finally {
-    busy = false;
-    $('confirmPurchase').disabled = false;
-  }
+  await loadTransactions();
 });
 
-// Khôi phục phiên đăng nhập
+// Khôi phục đăng nhập
 supabase.auth.onAuthStateChange((event, session) => {
   updateAccount(session?.user || null);
 });

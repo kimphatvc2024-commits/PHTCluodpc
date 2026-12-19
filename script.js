@@ -16,6 +16,7 @@ let isSignup = false;
 let currentUser = null;
 let selectedPlan = '';
 let selectedPrice = 0;
+let selectedPaymentCode = '';
 let busy = false;
 
 function formatVnd(amount) {
@@ -24,6 +25,16 @@ function formatVnd(amount) {
 
 function setMessage(element, text) {
   if (element) element.textContent = text;
+}
+
+function createPaymentCode() {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+
+  return 'PHT' + Array.from(bytes)
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
 }
 
 function openModal() {
@@ -46,7 +57,7 @@ function closePurchaseModal() {
   purchaseModal.setAttribute('aria-hidden', 'true');
 }
 
-function updateModalQrInfo(planName, price) {
+function updateModalQrInfo(price, paymentCode) {
   setMessage(
     $('modalQrAmount'),
     `Số tiền cần chuyển: ${formatVnd(price)}`
@@ -54,7 +65,7 @@ function updateModalQrInfo(planName, price) {
 
   setMessage(
     $('transferMemo'),
-    `PHT ${(planName || 'CLOUD PC').toUpperCase()}`
+    paymentCode
   );
 }
 
@@ -297,11 +308,12 @@ document.querySelectorAll('.buyBtn').forEach(button => {
 
     selectedPlan = button.dataset.plan;
     selectedPrice = Number(button.dataset.price);
+    selectedPaymentCode = createPaymentCode();
 
     $('selectedPlan').textContent = selectedPlan;
     $('selectedPrice').textContent = formatVnd(selectedPrice);
 
-    updateModalQrInfo(selectedPlan, selectedPrice);
+    updateModalQrInfo(selectedPrice, selectedPaymentCode);
     setMessage($('purchaseMessage'), '');
 
     openPurchaseModal();
@@ -316,7 +328,7 @@ purchaseModal.addEventListener('click', event => {
   }
 });
 
-// Tạo đơn thuê
+// Tạo đơn thuê và lưu mã thanh toán
 $('confirmPurchase').addEventListener('click', async () => {
   if (busy) return;
 
@@ -326,7 +338,7 @@ $('confirmPurchase').addEventListener('click', async () => {
     return;
   }
 
-  if (!selectedPlan || !selectedPrice) {
+  if (!selectedPlan || !selectedPrice || !selectedPaymentCode) {
     setMessage($('purchaseMessage'), 'Vui lòng chọn gói thuê.');
     return;
   }
@@ -346,14 +358,15 @@ $('confirmPurchase').addEventListener('click', async () => {
         user_id: currentUser.id,
         plan: selectedPlan,
         amount: selectedPrice,
-        status: 'pending'
+        status: 'pending',
+        payment_code: selectedPaymentCode
       });
 
     if (error) throw error;
 
     setMessage(
       $('purchaseMessage'),
-      'Đã tạo đơn hàng. Đơn đang chờ quản trị viên xác nhận thanh toán.'
+      `Đã tạo đơn hàng! Nội dung chuyển khoản: ${selectedPaymentCode}. Vui lòng chuyển đúng số tiền và nội dung này.`
     );
 
     await loadTransactions();
@@ -385,4 +398,3 @@ async function initialize() {
 }
 
 initialize();
-

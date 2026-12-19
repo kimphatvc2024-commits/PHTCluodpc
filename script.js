@@ -35,7 +35,7 @@ function createPaymentCode() {
   const bytes = new Uint8Array(6);
   crypto.getRandomValues(bytes);
 
-  return 'PHT' + Array.from(bytes)
+  return 'DH' + Array.from(bytes)
     .map(b => b.toString(16).padStart(2, '0'))
     .join('')
     .toUpperCase();

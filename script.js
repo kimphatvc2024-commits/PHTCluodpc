@@ -50,7 +50,7 @@ function createBankQr(price, code) {
   });
 
   image.src =
-    `https://img.vietqr.io/image/${BANK_ID}-${ACCOUNT_NUMBER}-compact2.png?${params.toString()}`;
+    `https://img.vietqr.io/image/${BANK_ID}-${ACCOUNT_NUMBER}-qr_only.png?${params.toString()}`;
 
   image.style.display = 'block';
 }

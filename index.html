@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -102,7 +103,7 @@
   <div class="guide-grid">
     <article class="guide-card"><b>01</b><h3>Tạo PHT ID</h3><p>Đăng ký tài khoản để sử dụng dịch vụ.</p></article>
     <article class="guide-card"><b>02</b><h3>Chọn gói thuê</h3><p>Chọn thời hạn Cloud PC phù hợp.</p></article>
-    <article class="guide-card"><b>03</b><h3>Thanh toán</h3><p>Quét QR theo thông tin đơn hàng.</p></article>
+    <article class="guide-card"><b>03</b><h3>Thanh toán</h3><p>Chuyển khoản theo nội dung đơn hàng.</p></article>
     <article class="guide-card"><b>04</b><h3>Nhận hỗ trợ</h3><p>Liên hệ quản trị viên để xác nhận đơn.</p></article>
   </div>
 </section>
@@ -114,7 +115,7 @@
   <small>YOUR CLOUD. YOUR GAME.</small>
 </footer>
 
-<!-- PURCHASE MODAL: QR CHỈ HIỆN KHI MUA -->
+<!-- PURCHASE MODAL -->
 <div class="modal" id="purchaseModal" aria-hidden="true">
   <div class="modal-box">
     <button class="modal-close" id="closePurchase">×</button>
@@ -124,13 +125,8 @@
     <p>Giá: <strong id="selectedPrice">---</strong></p>
     <p id="modalQrAmount"></p>
 
-    <h3>Quét mã QR MB Bank</h3>
-    <img id="bankQr" src="" alt="QR chuyển khoản MB Bank"
-      style="display:none;width:min(240px,100%);height:auto;margin:14px auto;border-radius:12px;background:white;padding:8px;">
-
     <p>Ngân hàng: MB Bank</p>
     <p>Người nhận: Kim via laly</p>
-    <p>Số tài khoản: 0333606983</p>
     <p>Nội dung chuyển khoản:</p>
     <strong id="transferMemo"></strong>
 

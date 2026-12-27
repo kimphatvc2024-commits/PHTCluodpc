@@ -14,6 +14,7 @@ const purchaseModal = $('purchaseModal');
 
 const BANK_ID = 'MB';
 const ACCOUNT_NUMBER = '0333606983';
+const QR_EXPIRY = 5 * 60 * 1000;
 
 let isSignup = false;
 let currentUser = null;
@@ -22,6 +23,8 @@ let selectedPrice = 0;
 let selectedPaymentCode = '';
 let currentOrderId = null;
 let busy = false;
+let qrExpiryTimer = null;
+let rotatingQr = false;
 
 function formatVnd(amount) {
   return Number(amount).toLocaleString('vi-VN') + 'đ';
@@ -86,6 +89,110 @@ function updateModalQrInfo(price, paymentCode) {
   createBankQr(price, paymentCode);
 }
 
+// QR tự đổi mã sau mỗi 5 phút
+function stopQrExpiry() {
+  if (qrExpiryTimer) {
+    clearTimeout(qrExpiryTimer);
+    qrExpiryTimer = null;
+  }
+}
+
+function startQrExpiry() {
+  stopQrExpiry();
+
+  qrExpiryTimer = setTimeout(
+    rotatePaymentCode,
+    QR_EXPIRY
+  );
+}
+
+async function rotatePaymentCode() {
+  if (!currentOrderId || !currentUser || rotatingQr) return;
+
+  rotatingQr = true;
+
+  try {
+    // Kiểm tra đơn hàng hiện tại
+    const { data: order, error: checkError } = await supabase
+      .from('transactions')
+      .select('id, status, payment_code')
+      .eq('id', currentOrderId)
+      .eq('user_id', currentUser.id)
+      .single();
+
+    if (checkError) throw checkError;
+
+    // Không đổi mã nếu đã thanh toán
+    if (order.status === 'paid') {
+      setMessage(
+        $('purchaseMessage'),
+        'Đơn hàng đã thanh toán. QR không cần thay đổi.'
+      );
+
+      stopQrExpiry();
+      await loadTransactions();
+      return;
+    }
+
+    const newCode = createPaymentCode();
+
+    // Cập nhật mã mới vào đúng đơn hàng cũ
+    const { data, error } = await supabase
+      .from('transactions')
+      .update({
+        payment_code: newCode
+      })
+      .eq('id', currentOrderId)
+      .eq('user_id', currentUser.id)
+      .eq('status', 'pending')
+      .select('id')
+      .maybeSingle();
+
+    if (error) throw error;
+
+    if (!data) {
+      throw new Error(
+        'Đơn hàng không còn ở trạng thái chờ thanh toán.'
+      );
+    }
+
+    // Chỉ cập nhật QR sau khi lưu mã thành công
+    selectedPaymentCode = newCode;
+
+    updateModalQrInfo(
+      selectedPrice,
+      selectedPaymentCode
+    );
+
+    setMessage(
+      $('purchaseMessage'),
+      'QR đã được đổi mã mới. Vui lòng sử dụng mã chuyển khoản mới nhất.'
+    );
+
+    await loadTransactions();
+
+    // Tiếp tục chu kỳ 5 phút
+    startQrExpiry();
+
+  } catch (error) {
+    console.error('QR rotation error:', error);
+
+    setMessage(
+      $('purchaseMessage'),
+      'Không thể đổi mã QR. Vui lòng thử tải lại hoặc liên hệ hỗ trợ.'
+    );
+
+    // Thử lại sau 30 giây
+    qrExpiryTimer = setTimeout(
+      rotatePaymentCode,
+      30000
+    );
+
+  } finally {
+    rotatingQr = false;
+  }
+}
+
 function setMode(signup) {
   isSignup = signup;
 
@@ -111,6 +218,7 @@ function setMode(signup) {
 
   $('authPassword').value = '';
   $('authConfirm').value = '';
+
   setMessage($('authMessage'), '');
 }
 
@@ -150,6 +258,7 @@ function createTransactionCard(transaction) {
   const isPaid = transaction.status === 'paid';
 
   status.className = isPaid ? 'status paid' : 'status';
+
   status.textContent = isPaid
     ? 'ĐÃ THANH TOÁN'
     : 'ĐANG CHỜ THANH TOÁN';
@@ -209,10 +318,17 @@ function updateAccount(user) {
     $('authTitle').textContent = 'Tài khoản của bạn';
     $('authNote').textContent = 'Bạn đã đăng nhập PHT Cluod PC.';
     $('userEmail').textContent = user.email || '';
+
     loadTransactions();
   } else {
+    stopQrExpiry();
+    currentOrderId = null;
+
     setMode(false);
-    showEmptyHistory('Vui lòng đăng nhập để xem lịch sử.');
+
+    showEmptyHistory(
+      'Vui lòng đăng nhập để xem lịch sử.'
+    );
   }
 }
 
@@ -240,17 +356,24 @@ form.addEventListener('submit', async event => {
   const confirmPassword = $('authConfirm').value;
 
   if (isSignup && password !== confirmPassword) {
-    setMessage($('authMessage'), 'Mật khẩu xác nhận không khớp.');
+    setMessage(
+      $('authMessage'),
+      'Mật khẩu xác nhận không khớp.'
+    );
     return;
   }
 
   if (password.length < 6) {
-    setMessage($('authMessage'), 'Mật khẩu cần ít nhất 6 ký tự.');
+    setMessage(
+      $('authMessage'),
+      'Mật khẩu cần ít nhất 6 ký tự.'
+    );
     return;
   }
 
   busy = true;
   $('authSubmit').disabled = true;
+
   setMessage($('authMessage'), 'Đang xử lý...');
 
   try {
@@ -271,6 +394,7 @@ form.addEventListener('submit', async event => {
           ? 'Đăng ký thành công!'
           : 'Đăng ký thành công. Hãy kiểm tra email để xác nhận.'
       );
+
     } else {
       const { error } = await supabase.auth.signInWithPassword({
         email,
@@ -280,14 +404,17 @@ form.addEventListener('submit', async event => {
       if (error) throw error;
 
       setMessage($('authMessage'), 'Đăng nhập thành công!');
+
       form.reset();
       closeModal();
     }
+
   } catch (error) {
     setMessage(
       $('authMessage'),
       error.message || 'Có lỗi xảy ra.'
     );
+
   } finally {
     busy = false;
     $('authSubmit').disabled = false;
@@ -303,26 +430,34 @@ $('logoutBtn').addEventListener('click', async () => {
     return;
   }
 
+  stopQrExpiry();
+  currentOrderId = null;
+
   updateAccount(null);
   closeModal();
 });
 
-// Bấm thuê ngay: tạo đơn trước, sau đó hiện QR
+// Bấm thuê ngay: tạo đơn và QR
 document.querySelectorAll('.buyBtn').forEach(button => {
   button.addEventListener('click', async () => {
     if (!currentUser) {
       openModal();
+
       setMessage(
         $('authMessage'),
         'Vui lòng đăng nhập trước khi đặt thuê Cloud PC.'
       );
+
       return;
     }
 
     if (busy) return;
 
+    stopQrExpiry();
+
     selectedPlan = button.dataset.plan;
     selectedPrice = Number(button.dataset.price);
+
     selectedPaymentCode = createPaymentCode();
     currentOrderId = null;
 
@@ -349,18 +484,25 @@ document.querySelectorAll('.buyBtn').forEach(button => {
       $('selectedPlan').textContent = selectedPlan;
       $('selectedPrice').textContent = formatVnd(selectedPrice);
 
-      updateModalQrInfo(selectedPrice, selectedPaymentCode);
+      updateModalQrInfo(
+        selectedPrice,
+        selectedPaymentCode
+      );
 
       setMessage(
         $('purchaseMessage'),
-        'Đơn đã tạo. Hãy quét QR và chuyển đúng số tiền, nội dung.'
+        'Đơn đã tạo. QR sẽ tự đổi mã sau mỗi 5 phút nếu chưa thanh toán.'
       );
 
       openPurchaseModal();
+
+      startQrExpiry();
+
       await loadTransactions();
 
     } catch (error) {
       alert('Không tạo được đơn hàng: ' + error.message);
+
     } finally {
       busy = false;
       button.disabled = false;
@@ -376,10 +518,13 @@ purchaseModal.addEventListener('click', event => {
   }
 });
 
-// Chỉ thông báo chờ đối chiếu, không tự xác nhận đã thanh toán
+// Xác nhận đã chuyển khoản
 $('confirmPurchase').addEventListener('click', async () => {
   if (!currentOrderId) {
-    setMessage($('purchaseMessage'), 'Chưa có đơn hàng.');
+    setMessage(
+      $('purchaseMessage'),
+      'Chưa có đơn hàng.'
+    );
     return;
   }
 
